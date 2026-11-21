@@ -5,6 +5,14 @@ Every connection gets the same pragmas:
   * journal_mode = WAL  readers never block the writer; crash-safe
   * synchronous = FULL  durability over speed (health records, low write volume)
   * busy_timeout        wait instead of failing immediately when the file is locked
+  * recursive_triggers = ON  makes the delete that REPLACE conflict resolution performs
+                        (``INSERT OR REPLACE`` / ``REPLACE INTO``) fire BEFORE DELETE
+                        triggers; with it OFF, SQLite deletes the conflicting row silently
+                        and the no-delete / append-only guards are bypassed. No trigger
+                        body writes, so nothing actually recurses. It protects
+                        application connections only (every engine comes from
+                        ``make_engine``: web app, CLI, migrations); an external SQLite
+                        client that leaves it off, or drops triggers, is not covered.
 
 Transactions: pysqlite's implicit BEGIN is switched off and every SQLAlchemy
 transaction starts with ``BEGIN IMMEDIATE``. That takes the write lock up front,
@@ -40,6 +48,7 @@ PRAGMAS: tuple[tuple[str, str], ...] = (
     ("journal_mode", "WAL"),
     ("synchronous", "FULL"),
     ("busy_timeout", str(DEFAULT_BUSY_TIMEOUT_MS)),
+    ("recursive_triggers", "ON"),
 )
 
 
