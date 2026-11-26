@@ -32,7 +32,7 @@ def test_0005_adds_exactly_one_trigger_and_no_tables(tmp_path):
     migrate.upgrade(path, "0005")
     assert names(path, "table") == tables_before
     assert names(path, "trigger") == triggers_before | {GUARD}
-    assert migrate.current_revision(path) == "0005" == migrate.head_revision()
+    assert migrate.current_revision(path) == "0005"
 
 
 def test_downgrade_removes_only_the_guard_and_keeps_every_row(tmp_path):

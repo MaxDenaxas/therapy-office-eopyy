@@ -5,8 +5,19 @@ Updated 2026-11-21. Roadmap: `ARCHITECTURE.md` §8. Decisions: `DECISIONS.md`.
 ## Milestones
 
 - **M0–M4 committed** (`aa46d3b`); **M5.0 committed** (`33e4958`); **M5.1 committed** (`2a20cd3`).
-- **M5.2 Patients: implemented, awaiting review. Not committed.** Details: `ARCHITECTURE.md` §5.14, D-36–D-42.
-- **Next: M5.3 (therapist assignments).** Do not start until explicitly instructed. M5.4–M5.7 follow.
+- **M5.2 Patients committed** (`3056b41`), followed by two hardening commits: the validation-error key leak (`2f5343e`) and SQLite REPLACE delete guards via `recursive_triggers=ON` (`792cf2f`). Details: `ARCHITECTURE.md` §5.7, §5.10, §5.14, D-36–D-42.
+- **M5.3 Therapist assignments: database foundation implemented, awaiting review. Not committed.** Services, API, template-matching changes and frontend are **not** implemented yet. M5.4–M5.7 follow.
+
+## M5.3 database foundation (migration `0006_assignment_voids`)
+
+- Additive, no table rebuild: column `therapist_assignments.voided_at` (nullable DATETIME) with CHECK `ck_therapist_assignments_voided_at_datetime`: NULL, or text of exactly 19 or 26 bytes shaped `YYYY-MM-DD HH:MM:SS` (as `CURRENT_TIMESTAMP` writes) or `YYYY-MM-DD HH:MM:SS.ffffff` (as SQLAlchemy writes: always six fraction digits), with a real calendar date (year ≥ 0001: SQLite's `date()` accepts year 0000, Python's `datetime` cannot read it), hour 00–23 and minute/second 00–59. `datetime()` is deliberately not applied to the whole value: on SQLite 3.45.3 it rolls `23:59:59.9995`+ on some 29th–31st days over to the next day (refusing legitimate SQLAlchemy timestamps) and accepts hour 24; byte length refuses hidden NUL-terminated data; `typeof` refuses numbers and BLOBs (a deterministic 2026–2028 sweep through the real table CHECK covers it). Existing rows get `voided_at = NULL`.
+- The partial unique index `uq_therapist_assignments_one_open` is recreated `WHERE valid_to IS NULL AND voided_at IS NULL`: a voided open row no longer occupies the slot.
+- Four triggers (intervals inclusive, `valid_to IS NULL` open-ended): `therapist_assignments_insert_check`, `therapist_assignments_fixed`, `therapist_assignments_void_unused`, `therapist_assignments_no_delete` (ARCHITECTURE §5.7). An earlier design note said five; the final rules need exactly these four (no UPDATE overlap check: the only allowed updates shrink an interval or void it).
+- **Downgrade refusal:** downgrading `0006` refuses, before changing anything, while any assignment is voided (dropping `voided_at` would turn voided rows back into live, possibly overlapping history). Assignment ids only; nothing is modified. Without voided rows the downgrade works as before.
+- **Atomicity:** the migration environment runs a whole upgrade in one transaction (`transactional_ddl`), so a `0006` preflight refusal during e.g. `0004` → head also rolls back `0005` (tested).
+- **Preflight:** the upgrade refuses, before changing anything, if existing assignments of one patient and therapy already overlap. This was possible before `0006` (only the one-open-row index and `valid_to >= valid_from` existed). The error lists assignment ids only; nothing is repaired automatically.
+- Tests: `backend/tests/db/test_assignment_guards.py` (raw SQL against the real schema), plus the trigger list in `test_engine_and_migrations.py`.
+- **Not yet void-aware (service step):** M5.2's `patient_usage` and `templates.match_for_patient` still read `valid_to IS NULL` without excluding voided rows or applying dates. No voided row can be created through the application yet.
 
 ## Latest verified results (M5.2, run in the implementation session)
 

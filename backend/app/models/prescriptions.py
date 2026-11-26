@@ -20,6 +20,7 @@ from datetime import date, datetime
 from sqlalchemy import (
     CheckConstraint,
     Date,
+    DateTime,
     ForeignKey,
     Index,
     Integer,
@@ -128,19 +129,37 @@ class ReferralPeriod(Base):
 
 class TherapistAssignment(Base):
     """Who delivers which therapy for a patient. History is kept: rows are closed
-    (``valid_to``), never rewritten. At most one open row per patient + therapy."""
+    (``valid_to``, set once) or voided (``voided_at``, set once), never rewritten or deleted.
+    At most one open, non-voided row per patient + therapy; non-voided intervals never overlap
+    (triggers in migration 0006). A voided row stays visible in the history but no longer counts."""
 
     __tablename__ = "therapist_assignments"
     __table_args__ = (
         iso_date("valid_from"),
         iso_date("valid_to", nullable=True),
         date_order("valid_from", "valid_to"),
+        # NULL, or text "YYYY-MM-DD HH:MM:SS" (CURRENT_TIMESTAMP) / "YYYY-MM-DD HH:MM:SS.ffffff"
+        # (SQLAlchemy) with a real calendar date, year >= 0001, hour 00-23. datetime() is not
+        # applied to the whole value (see migration 0006). Must be the same text as the
+        # migration's CHECK.
+        CheckConstraint(
+            "voided_at IS NULL OR (typeof(voided_at) = 'text' "
+            "AND length(CAST(voided_at AS BLOB)) IN (19, 26) "
+            "AND voided_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] "
+            "[0-2][0-9]:[0-5][0-9]:[0-5][0-9]*' "
+            "AND date(substr(voided_at, 1, 10)) IS substr(voided_at, 1, 10) "
+            "AND substr(voided_at, 12, 2) <= '23' "
+            "AND (length(CAST(voided_at AS BLOB)) = 19 "
+            "OR substr(voided_at, 20) GLOB '.[0-9][0-9][0-9][0-9][0-9][0-9]') "
+            "AND substr(voided_at, 1, 4) >= '0001')",
+            name="voided_at_datetime",
+        ),
         Index(
             "uq_therapist_assignments_one_open",
             "patient_id",
             "therapy_type_id",
             unique=True,
-            sqlite_where=text("valid_to IS NULL"),
+            sqlite_where=text("valid_to IS NULL AND voided_at IS NULL"),
         ),
     )
 
@@ -151,3 +170,4 @@ class TherapistAssignment(Base):
     valid_from: Mapped[date] = mapped_column(Date, nullable=False)
     valid_to: Mapped[date | None] = mapped_column(Date)
     created_at: Mapped[datetime] = timestamp_column()
+    voided_at: Mapped[datetime | None] = mapped_column(DateTime)  # NULL = not voided

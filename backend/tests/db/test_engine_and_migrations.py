@@ -77,6 +77,10 @@ EXPECTED_TRIGGERS = {
     "therapists_keep_active_templates",
     "therapists_identity_frozen",
     "patients_no_delete",  # 0005
+    "therapist_assignments_insert_check",  # 0006
+    "therapist_assignments_fixed",
+    "therapist_assignments_void_unused",
+    "therapist_assignments_no_delete",
 }
 
 

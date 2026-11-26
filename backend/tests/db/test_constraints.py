@@ -122,7 +122,9 @@ def test_only_one_open_therapist_assignment_per_therapy(session):
             valid_from=D(2025, 9, 16),
         ),
     )  # history + one open row: fine
-    with rejected(session, "UNIQUE constraint failed: therapist_assignments"):
+    # since 0006 the overlap trigger refuses a second open row before the partial unique index
+    # is reached (the index on its own: tests/db/test_assignment_guards.py)
+    with rejected(session, "assignment overlaps another assignment"):
         f.add(
             session,
             TA(

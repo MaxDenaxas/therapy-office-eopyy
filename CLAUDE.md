@@ -48,11 +48,11 @@ Environment notes: system `python` lacks the dependencies, use `backend/.venv`. 
 
 ## Git
 
-Verify the branch and `git status` at session start; do not assume. At the time of writing: branch `main`, last commit `2a20cd3` (M5.1); M5.2 is uncommitted in the working tree.
+Verify the branch and `git status` at session start; do not assume. At the time of writing: branch `main`, last commit `792cf2f` (`Harden SQLite REPLACE delete guards`), which is committed locally and **not pushed** (`origin/main` is `2f5343e`); the M5.3 database foundation is uncommitted in the working tree.
 
 ## Status
 
-M0–M5.1 done and committed. M5.2 (patients) implemented, **awaiting review and commit**. M5.3–M5.7 remain; **do not start M5.3 until told to.** See `docs/current-status.md`.
+M0–M5.2 done and committed (M5.2 patients: `3056b41`), plus two hardening commits: the validation-error key leak (`2f5343e`) and SQLite REPLACE delete guards (`792cf2f`). M5.3 (therapist assignments): the **database foundation** (migration `0006_assignment_voids`: `voided_at` with CHECK, recreated partial unique index, four triggers, overlap preflight) is implemented and validated but **uncommitted**. The M5.3 services, API and template-matching changes are **not implemented**; do not start them until told to. M5.4–M5.7 remain. See `docs/current-status.md`.
 
 ## What to read
 
