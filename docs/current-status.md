@@ -1,12 +1,21 @@
 # Current status
 
-Updated 2026-11-21. Roadmap: `ARCHITECTURE.md` §8. Decisions: `DECISIONS.md`.
+Updated 2026-11-26. Roadmap: `ARCHITECTURE.md` §8. Decisions: `DECISIONS.md`.
 
 ## Milestones
 
 - **M0–M4 committed** (`aa46d3b`); **M5.0 committed** (`33e4958`); **M5.1 committed** (`2a20cd3`).
 - **M5.2 Patients committed** (`3056b41`), followed by two hardening commits: the validation-error key leak (`2f5343e`) and SQLite REPLACE delete guards via `recursive_triggers=ON` (`792cf2f`). Details: `ARCHITECTURE.md` §5.7, §5.10, §5.14, D-36–D-42.
-- **M5.3 Therapist assignments: database foundation implemented, awaiting review. Not committed.** Services, API, template-matching changes and frontend are **not** implemented yet. M5.4–M5.7 follow.
+- **M5.3 Therapist assignments:** database foundation **committed** (`9f36102`, not pushed); **core service implemented, awaiting review. Not committed.** API, schemas, warnings (template match, periods, deactivation), void-aware `patient_usage` / `match_for_patient` and frontend are **not** implemented yet. M5.4–M5.7 follow.
+
+## M5.3 core assignment service (`app/services/assignments.py`, uncommitted)
+
+- `assign(patient, therapy_type, therapist, valid_from)`: active patient, therapist and therapy type required (`not_found` / `inactive_*`). With an open-ended assignment: same therapist -> `already_assigned`; a start on or before its start -> `overlapping_assignment`; otherwise it is closed the day before the new start and the new one created, **atomically in a SAVEPOINT** inside the caller's `BEGIN IMMEDIATE` transaction (close flushed before the insert; a failed insert undoes the close at once). Without one, any overlap with non-voided history (including rows closed in the future) is refused; gaps are never filled. Past, current and future dates allowed within the approved range **2000-01-01 – 2100-12-31** (inclusive; out-of-range or non-date values are `invalid_value`, never clamped), enforced in the service for every date it accepts.
+- `end(assignment, valid_to, *, patient_id)`: the owning patient is a **required** keyword and must be a real `int` (`None`, `bool` or any other value is `invalid_value`, checked before the lookup, so it can never switch the ownership check off; another patient's assignment is `not_found`); open, non-voided rows only (`not_open` / `voided`), `valid_to >= valid_from` (`invalid_value`); works for since-deactivated records; period snapshots untouched.
+- `void(assignment, now, *, patient_id)`: owning patient required and validated as for `end`; a `now` with a UTC offset is converted to UTC, one without (naive, or a `tzinfo` whose `utcoffset()` is `None`) is UTC by convention and never shifted, microseconds kept; refused when already voided (`already_voided`) or used by any overlapping document period of that patient and therapy, any status (`assignment_in_use`, period ids). The row is kept; nothing else is reopened or rewritten.
+- `assignment_for_window(patient, therapy_type, start, end)`: read-only; `covered` / `none` / `gap` / `changed` (changed wins over gap); `has_gap` = at least one day of the window is uncovered (always true for `none`); voided rows invisible; the sweep tracks "open-ended" separately from any real date. `history()` and `get_assignment()` (optional owning-patient check) are reads too.
+- Errors carry stable codes and ids only; database refusals are mapped by fixed trigger text. Audit: `assignment.created` / `assignment.ended` (reason `reassigned` / `ended`) / `assignment.voided`, entity `therapist_assignments`, ids only; reads write nothing.
+- Tests: `backend/tests/assignments/test_service.py` (104, real database: incl. the date bounds, the upper-boundary window, UTC conversion, mandatory ownership, the table-specific close-before-insert order, a SAVEPOINT-rollback proof and threaded `BEGIN IMMEDIATE` races checked against the no-overlap / one-open invariants).
 
 ## M5.3 database foundation (migration `0006_assignment_voids`)
 
@@ -17,7 +26,7 @@ Updated 2026-11-21. Roadmap: `ARCHITECTURE.md` §8. Decisions: `DECISIONS.md`.
 - **Atomicity:** the migration environment runs a whole upgrade in one transaction (`transactional_ddl`), so a `0006` preflight refusal during e.g. `0004` → head also rolls back `0005` (tested).
 - **Preflight:** the upgrade refuses, before changing anything, if existing assignments of one patient and therapy already overlap. This was possible before `0006` (only the one-open-row index and `valid_to >= valid_from` existed). The error lists assignment ids only; nothing is repaired automatically.
 - Tests: `backend/tests/db/test_assignment_guards.py` (raw SQL against the real schema), plus the trigger list in `test_engine_and_migrations.py`.
-- **Not yet void-aware (service step):** M5.2's `patient_usage` and `templates.match_for_patient` still read `valid_to IS NULL` without excluding voided rows or applying dates. No voided row can be created through the application yet.
+- **Not yet void-aware (later M5.3 slice):** M5.2's `patient_usage` and `templates.match_for_patient` still read `valid_to IS NULL` without excluding voided rows or applying dates. The core service can now void rows, but no route exposes it yet.
 
 ## Latest verified results (M5.2, run in the implementation session)
 
