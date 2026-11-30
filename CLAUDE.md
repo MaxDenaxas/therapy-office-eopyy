@@ -48,11 +48,11 @@ Environment notes: system `python` lacks the dependencies, use `backend/.venv`. 
 
 ## Git
 
-Verify the branch and `git status` at session start; do not assume. At the time of writing: branch `main`, last commit `9f36102` (`Add therapist assignment database guards`); it and `792cf2f` (`Harden SQLite REPLACE delete guards`) are committed locally and **not pushed** (`origin/main` is `2f5343e`). The M5.3 core assignment service is uncommitted in the working tree.
+Verify the branch and `git status` at session start; do not assume. At the time of writing: branch `main`, last commit `7c7fb35` (`Implement core therapist assignment service`); it, `9f36102` (`Add therapist assignment database guards`) and `792cf2f` (`Harden SQLite REPLACE delete guards`) are committed locally and **not pushed** (`origin/main` is `2f5343e`). The M5.3 void-/date-aware `patient_usage` and `match_for_patient` slice is uncommitted in the working tree.
 
 ## Status
 
-M0–M5.2 done and committed (M5.2 patients: `3056b41`), plus two hardening commits: the validation-error key leak (`2f5343e`) and SQLite REPLACE delete guards (`792cf2f`). M5.3 (therapist assignments): the **database foundation** (migration `0006_assignment_voids`: `voided_at` with CHECK, recreated partial unique index, four triggers, overlap preflight) is **committed** (`9f36102`). The **core service** (`app/services/assignments.py`: assign/reassign, end, void, `assignment_for_window`) is implemented, **awaiting review and commit**. The M5.3 API and schemas, template-match / period / deactivation warnings and the void-aware `patient_usage` / `match_for_patient` are **not implemented**; do not start them until told to. M5.4–M5.7 remain. See `docs/current-status.md`.
+M0–M5.2 done and committed (M5.2 patients: `3056b41`), plus two hardening commits: the validation-error key leak (`2f5343e`) and SQLite REPLACE delete guards (`792cf2f`). M5.3 (therapist assignments): the **database foundation** (migration `0006_assignment_voids`: `voided_at` with CHECK, recreated partial unique index, four triggers, overlap preflight) is **committed** (`9f36102`). The **core service** (`app/services/assignments.py`: assign/reassign, end, void, `assignment_for_window`) is **committed** (`7c7fb35`). The void-/date-aware `patient_usage(…, *, today)` and `match_for_patient(…, *, on)` are implemented, **awaiting review and commit**. The M5.3 API and schemas and the template-match / period / deactivation warnings are **not implemented**; do not start them until told to. M5.4–M5.7 remain. See `docs/current-status.md`.
 
 ## What to read
 

@@ -214,7 +214,7 @@ def test_therapist_reassignment_uses_the_new_template_and_keeps_history(
     )
     session.commit()
 
-    assert match_for_patient(session, store, patient.id).template_id == new.id
+    assert match_for_patient(session, store, patient.id, on=D(2025, 11, 16)).template_id == new.id
     _, november = speech_period(
         session, ref, new_t, D(2025, 11, 16), D(2025, 12, 15), patient=patient
     )
@@ -234,7 +234,7 @@ def test_patient_without_assignments(session, store, ref):
     patient = f.patient(session)
     session.commit()
     with pytest.raises(NoMatchingTemplate, match="no current therapist assignments"):
-        match_for_patient(session, store, patient.id)
+        match_for_patient(session, store, patient.id, on=D(2025, 11, 16))
 
 
 def test_active_flag_is_the_only_switch(session, store, ref, tmp_path):

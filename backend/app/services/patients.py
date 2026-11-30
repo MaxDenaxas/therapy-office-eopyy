@@ -30,10 +30,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import String, func, literal, select
+from sqlalchemy import String, func, literal, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -189,7 +189,11 @@ def get_patient(session: Session, patient_id: int) -> Patient:
     return row
 
 
-def patient_usage(session: Session, patient_id: int) -> Usage:
+def patient_usage(session: Session, patient_id: int, *, today: date) -> Usage:
+    """Counts for the patient detail. ``open_assignments``: non-voided assignments that are
+    current or upcoming on ``today`` (``valid_to`` open or on/after ``today``); ended and voided
+    ones are not counted. ``today`` is a business date supplied explicitly by the caller: this
+    service never reads the system clock and never derives a date itself."""
     get_patient(session, patient_id)
     prescriptions = select(Prescription.id).where(Prescription.patient_id == patient_id)
     return Usage(
@@ -199,7 +203,8 @@ def patient_usage(session: Session, patient_id: int) -> Usage:
             session,
             select(TherapistAssignment.id).where(
                 TherapistAssignment.patient_id == patient_id,
-                TherapistAssignment.valid_to.is_(None),
+                TherapistAssignment.voided_at.is_(None),
+                or_(TherapistAssignment.valid_to.is_(None), TherapistAssignment.valid_to >= today),
             ),
         ),
         unissued_periods=_count(
@@ -335,7 +340,7 @@ def correct_amka(
     if new == row.amka:
         return Saved(row)  # nothing changes, nothing is audited
     _check_amka_free(session, new, row.id)
-    issued = patient_usage(session, row.id).issued_documents
+    issued = patient_usage(session, row.id, today=now.date()).issued_documents
     if issued and not acknowledge_issued_documents:
         raise PatientError(
             "amka_change_needs_confirmation",
@@ -365,7 +370,7 @@ def set_patient_active(session: Session, patient_id: int, active: bool, now: dat
     _flush(session)
     warnings: list[PatientWarning] = []
     if not active:
-        usage = patient_usage(session, row.id)
+        usage = patient_usage(session, row.id, today=now.date())
         for code, count in (
             ("open_assignments", usage.open_assignments),
             ("draft_prescriptions", usage.draft_prescriptions),

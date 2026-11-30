@@ -726,12 +726,12 @@ def test_match_for_patient_refuses_an_inactive_record(session, center, booked, r
     from app.services.templates import match_for_patient
 
     assert (
-        match_for_patient(session, center.store, booked.patient.id).template_id
+        match_for_patient(session, center.store, booked.patient.id, on=D(2025, 10, 16)).template_id
         == center.template_id
     )
     _force_inactive(session, center, record)
     with pytest.raises(NoMatchingTemplate, match="is inactive"):
-        match_for_patient(session, center.store, booked.patient.id)
+        match_for_patient(session, center.store, booked.patient.id, on=D(2025, 10, 16))
 
 
 # ---------------------------------------------------------------- M5.2: semantics pinned

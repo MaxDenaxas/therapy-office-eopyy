@@ -115,10 +115,10 @@ def create_patient(body: PatientCreate, db: DbSession, clock: Clock):
 
 
 @patients.get("/{patient_id}", response_model=PatientDetailResponse, dependencies=NO_QUERY)
-def get_patient(patient_id: RecordId, db: DbSession):
+def get_patient(patient_id: RecordId, db: DbSession, clock: Clock):
     try:
         row = service.get_patient(db, patient_id)
-        usage = service.patient_usage(db, patient_id)
+        usage = service.patient_usage(db, patient_id, today=clock().date())
     except service.PatientError as exc:
         raise _http(exc) from None
     return {"item": PatientDetail.model_validate(row), "usage": UsageOut(**usage.__dict__)}

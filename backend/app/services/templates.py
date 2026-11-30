@@ -29,7 +29,7 @@ from pathlib import Path
 from docx import Document
 from docx.oxml.ns import qn
 from pydantic import ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.documents import DocumentError, FieldMap, validate_template
@@ -569,11 +569,19 @@ def match_for_period(session: Session, store: FileStore, period_id: int) -> Matc
     return match_template(session, store, [(r.therapy_type_id, r.therapist_id) for r in rows])
 
 
-def match_for_patient(session: Session, store: FileStore, patient_id: int) -> MatchedTemplate:
-    """Early check at registration / assignment change: the patient's current assignments."""
+def match_for_patient(
+    session: Session, store: FileStore, patient_id: int, *, on: date
+) -> MatchedTemplate:
+    """Early check at registration / assignment change: the patient's assignments effective
+    ``on`` the given date (non-voided, ``valid_from <= on``, ``valid_to`` open or ``>= on``). A
+    future assignment does not count before it starts, an ended one not after it ends, a voided
+    one never. Matching itself is ``match_template``, unchanged."""
     rows = session.scalars(
         select(TherapistAssignment).where(
-            TherapistAssignment.patient_id == patient_id, TherapistAssignment.valid_to.is_(None)
+            TherapistAssignment.patient_id == patient_id,
+            TherapistAssignment.voided_at.is_(None),
+            TherapistAssignment.valid_from <= on,
+            or_(TherapistAssignment.valid_to.is_(None), TherapistAssignment.valid_to >= on),
         )
     ).all()
     if not rows:

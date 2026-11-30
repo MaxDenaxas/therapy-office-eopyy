@@ -527,3 +527,38 @@ def test_concurrent_creates_with_the_same_amka_give_one_201_and_one_409(app, cli
         assert all(shared not in raw for status, _, raw in results if status == 409)
         r = post(client, logged_in, f"{PATIENTS}/search", {"amka": shared})
         assert r.json()["total"] == 1
+
+
+# ================================================================ M5.3: usage is date-aware
+def test_the_detail_counts_open_assignments_on_the_clock_date(client, logged_in, create, db, clock):
+    """The route passes the injected clock's date (2026-01-15 in tests) to patient_usage:
+    an assignment ending that day counts, one that ended the day before does not, nor a voided
+    one; a future one counts."""
+    from datetime import date
+
+    from app.services import assignments as asg
+
+    pid = create(1)["id"]
+    assert clock().date() == date(2026, 1, 15)
+
+    def setup(s):
+        types = [f.therapy_type(s, code, f"{code}:").id for code in ("t-a", "t-b", "t-c", "t-d")]
+        therapist = f.therapist(s, "Θεραπεύτρια Δοκιμής Χ").id
+        ended_today = asg.assign(s, pid, types[0], therapist, date(2025, 9, 1)).item
+        asg.end(s, ended_today.id, date(2026, 1, 15), patient_id=pid)
+        ended_before = asg.assign(s, pid, types[1], therapist, date(2025, 9, 1)).item
+        asg.end(s, ended_before.id, date(2026, 1, 14), patient_id=pid)
+        voided = asg.assign(s, pid, types[2], therapist, date(2025, 9, 1)).item
+        asg.void(s, voided.id, clock(), patient_id=pid)
+        asg.assign(s, pid, types[3], therapist, date(2027, 1, 1))  # future
+
+    db(setup)
+    body = client.get(f"{PATIENTS}/{pid}").json()
+    assert body["usage"]["open_assignments"] == 2  # ending today + future
+    assert set(body["usage"]) == {
+        "prescriptions",
+        "draft_prescriptions",
+        "open_assignments",
+        "unissued_periods",
+        "issued_documents",
+    }

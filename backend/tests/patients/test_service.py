@@ -279,7 +279,7 @@ def test_usage_counts(session):
     pat, _, _, thr, per, refs = setup_period(session)
     f.period_therapy(session, per, refs["speech"], thr)
     issue(session, per)
-    usage = svc.patient_usage(session, pat.id)
+    usage = svc.patient_usage(session, pat.id, today=date(2025, 11, 16))
     assert usage == svc.Usage(
         prescriptions=1,
         draft_prescriptions=0,
@@ -287,7 +287,7 @@ def test_usage_counts(session):
         unissued_periods=0,
         issued_documents=1,
     )
-    assert code_of(lambda: svc.patient_usage(session, 999)) == "not_found"
+    assert code_of(lambda: svc.patient_usage(session, 999, today=date(2025, 11, 16))) == "not_found"
 
 
 # ---------------------------------------------------------------- database guard
