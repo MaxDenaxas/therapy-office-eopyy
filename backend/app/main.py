@@ -22,6 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from app import __version__
 from app.api import auth, health, patients, reference
 from app.api.deps import Database, utc_now
+from app.clock import business_timezone
 from app.config import Settings, get_settings
 from app.errors import install_crash_guard, install_error_handlers
 from app.security import install_security
@@ -42,6 +43,7 @@ def create_app(
     settings: Settings | None = None, clock: Callable[[], datetime] | None = None
 ) -> FastAPI:
     settings = settings or get_settings()
+    business_timezone()  # fail closed: no app without the Europe/Athens business calendar
     database = Database(settings.database_path)
 
     @asynccontextmanager

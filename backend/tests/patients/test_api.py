@@ -531,7 +531,8 @@ def test_concurrent_creates_with_the_same_amka_give_one_201_and_one_409(app, cli
 
 # ================================================================ M5.3: usage is date-aware
 def test_the_detail_counts_open_assignments_on_the_clock_date(client, logged_in, create, db, clock):
-    """The route passes the injected clock's date (2026-01-15 in tests) to patient_usage:
+    """The route passes the business date of the injected clock (09:00 UTC = 11:00 in Athens on
+    2026-01-15; the Athens-midnight cases are in test_business_dates.py) to patient_usage:
     an assignment ending that day counts, one that ended the day before does not, nor a voided
     one; a future one counts."""
     from datetime import date

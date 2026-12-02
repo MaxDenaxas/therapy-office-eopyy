@@ -73,7 +73,7 @@ Data directory (`THERAPY_DATA_DIR`; default `%PROGRAMDATA%\TherapyOffice` on Win
 
 ## 4. Data model
 
-Conventions: integer primary keys; ISO dates; UTC timestamps; JSON as text with `json_valid` checks; foreign keys `RESTRICT`; referenced rows are deactivated, never deleted.
+Conventions: integer primary keys; ISO dates (business dates in `Europe/Athens`, §5.15); UTC timestamps; JSON as text with `json_valid` checks; foreign keys `RESTRICT`; referenced rows are deactivated, never deleted.
 
 | Table | Purpose | Key fields and constraints |
 |---|---|---|
@@ -192,6 +192,13 @@ Bound to loopback only (enforced, §5.10); one password-protected admin; BitLock
 - **Audit:** `patient.created`, `patient.updated {fields}`, `patient.amka_corrected {issued_documents}`, `patient.activated`, `patient.deactivated` — ids, field names and counts only. Reads and searches are not audited. `services/audit.py` (`record_audit`) is the shared writer (extracted unchanged from M5.1).
 - **Logs:** `app.cli serve` runs uvicorn with `access_log=False` (request lines would include query strings). A hand-started uvicorn must use `--no-access-log` and never `--log-level trace` (uvicorn's trace logger prints whole request scopes, cookies included). The frontend must never put personal data in any URL (API or its own routes); search goes through the POST body.
 - **For M7:** the preview's input hash must include the patient fields, so an edit between preview and issue forces a new preview.
+
+### 5.15 Time: UTC timestamps, Europe/Athens business dates (M5.3, D-43)
+- **Timestamps** (`created_at`, `updated_at`, `voided_at`, session times, audit `at`) are UTC, stored and serialised as before; the injected application clock (`app.state.clock`, default `app.api.deps.utc_now`) returns a naive UTC `datetime`.
+- **Business dates** ("today" for usage counts, template matching, validity, and every later date rule) are `Europe/Athens` calendar dates. No business operation takes "today" from a UTC date: between Athens midnight and 00:00 UTC (2 h in winter, 3 h in summer) the UTC date is still the previous day.
+- `app/clock.py`: `business_date(moment)` is the only conversion (naive = UTC; aware converted from its own offset; pure, never reads the system clock). Routes use the `BusinessToday` dependency (`app/api/deps.py`); services convert the `now` they receive with `business_date(now)`; services that work on dates keep taking them as explicit arguments (`patient_usage(…, *, today)`, `match_for_patient(…, *, on)`).
+- **Fail closed:** `business_timezone()` raises `BusinessTimezoneUnavailable` when the zone cannot be loaded; there is no fallback to UTC or the computer's local zone. `create_app` checks it at startup. The IANA data comes from the required `tzdata` package on Windows (no system database there).
+- A test (`tests/unit/test_clock.py`) fails if application code calls `.date()` on a clock value or uses `date.today()`.
 
 ### 5.13 Future: prescription-text extraction (R-RX-6, not built)
 `prescriptions/extraction.py` defines one interface: `extract(text) -> ProposedPrescription`, returning exactly the fields of manual entry — prescription number, decision number/date, validity, per therapy the EOPYY code, monthly quantity, printed total/duration, and the monthly referral windows and numbers — each with a "needs review" flag, plus the detected `layout`. Unknown layouts return nothing rather than a guess. The MVP ships no implementation. The flow is designed so extraction only ever produces a **draft**: proposed values go into `prescription_extractions`, the administrator reviews and corrects them in the same form used for manual entry, and saving creates an ordinary `prescriptions` row with `source = extracted` and a link to the extraction. No other part of the system changes. Whether an extractor may run locally only or call an external service is an open privacy decision (Q-07).

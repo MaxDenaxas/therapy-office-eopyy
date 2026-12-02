@@ -14,6 +14,10 @@ Transactions
     ``HTTPException``, rolls the whole request back.
   * Work that must persist even though the request fails (a failed login's
     counter) is returned as a normal response, never raised.
+
+Time: ``get_clock`` gives the injected clock (naive UTC timestamps); ``BusinessToday`` gives
+today's ``Europe/Athens`` business date derived from it (``app.clock``). A route never takes a
+business date from ``clock().date()``.
 """
 
 from __future__ import annotations
@@ -21,7 +25,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -30,6 +34,7 @@ from fastapi import Depends, Request
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.clock import business_date
 from app.db import best_effort_engine, make_engine, make_session_factory, read_only_engine
 from app.errors import ApiError
 
@@ -138,6 +143,16 @@ def get_clock(request: Request) -> Callable[[], datetime]:
     return request.app.state.clock
 
 
+def get_business_today(clock: Callable[[], datetime] = Depends(get_clock)) -> date:
+    """Today's business date: the injected clock's instant as an ``Europe/Athens`` calendar date
+    (``app.clock.business_date``), never the UTC date. FastAPI caches the dependency, so it is
+    evaluated once per request however often it is used, and all users in that request see the
+    same date. The application clock itself may still be read elsewhere in the same request
+    (authentication reads it too), so a timestamp taken from ``clock()`` in a route is a separate
+    reading."""
+    return business_date(clock())
+
+
 def _request_session(request: Request, read_only: bool) -> Iterator[Session]:
     database = get_database(request)
     session = database.factory(read_only)()
@@ -172,6 +187,7 @@ def get_read_db(request: Request) -> Iterator[Session]:
 
 DbSession = Annotated[Session, Depends(get_db, scope="function")]
 ReadDbSession = Annotated[Session, Depends(get_read_db, scope="function")]
+BusinessToday = Annotated[date, Depends(get_business_today)]
 
 
 def allow_query(*names: str) -> Callable[[Request], None]:

@@ -8,7 +8,7 @@ Therapy Office: a local-first application for **one** Greek special-therapy cent
 
 ## Stack (verified in `backend/pyproject.toml`, `frontend/package.json`)
 
-- Backend: Python 3.12, FastAPI, Pydantic v2, SQLite + SQLAlchemy 2.x + Alembic, argon2-cffi, python-docx + lxml, pypdf, `holidays`, LibreOffice headless (PDF). Tests: pytest (`httpx2` test client), ruff.
+- Backend: Python 3.12, FastAPI, Pydantic v2, SQLite + SQLAlchemy 2.x + Alembic, argon2-cffi, python-docx + lxml, pypdf, `holidays`, `tzdata`, LibreOffice headless (PDF). Tests: pytest (`httpx2` test client), ruff.
 - Frontend: React 19, Vite, Tailwind 4, TypeScript, Vitest. Only a shell exists so far.
 
 ## Architecture (full detail: `docs/ARCHITECTURE.md`)
@@ -17,6 +17,7 @@ Therapy Office: a local-first application for **one** Greek special-therapy cent
 - `app/documents/`: field-map driven DOCX rendering, byte-level integrity checks, PDF conversion. `app/storage.py`: content-addressed read-only file store.
 - `app/scheduling/` (pure rules + solver) and `app/services/` (scheduling, templates): the caller owns the transaction.
 - `app/auth/`, `app/api/`, `app/security.py`, `app/errors.py`: authentication, routes, request filter, privacy-safe errors (M5.0, `ARCHITECTURE.md` §5.10). `app/services/reference.py`, `app/api/reference.py`, `app/schemas/`: therapy types and therapists (M5.1, §5.12). `app/services/patients.py`, `app/api/patients.py`, `app/schemas/patients.py`, `app/text.py`: patients (M5.2, §5.14); patient search uses `ReadDbSession`, never combined with `DbSession`.
+- **Time:** timestamps are UTC (the injected clock returns naive UTC); business dates are `Europe/Athens` calendar dates. Never take "today" from a UTC date (`now.date()`, `clock().date()`, `date.today()`): use `app.clock.business_date(now)` in services and the `BusinessToday` dependency in routes; services that work on dates take them as explicit arguments. Missing zone data fails closed (`tzdata` is required; Windows has no system zone database). See `ARCHITECTURE.md` §5.15.
 - Every API router except the public allow-list in `app/main.py` must be built with `protected_router()`; `tests/auth/test_route_protection.py` fails otherwise. Routes get a DB session through `DbSession`.
 
 ## Rules
@@ -48,11 +49,11 @@ Environment notes: system `python` lacks the dependencies, use `backend/.venv`. 
 
 ## Git
 
-Verify the branch and `git status` at session start; do not assume. At the time of writing: branch `main`, last commit `7c7fb35` (`Implement core therapist assignment service`); it, `9f36102` (`Add therapist assignment database guards`) and `792cf2f` (`Harden SQLite REPLACE delete guards`) are committed locally and **not pushed** (`origin/main` is `2f5343e`). The M5.3 void-/date-aware `patient_usage` and `match_for_patient` slice is uncommitted in the working tree.
+Verify the branch and `git status` at session start; do not assume. At the time of writing: branch `main`, last commit `9d8770e` (`Make patient usage and template matching date-aware`), **pushed**; local `main` = `origin/main` (0 ahead / 0 behind). `792cf2f`, `9f36102`, `7c7fb35` and `9d8770e` are all pushed. The timezone foundation slice is uncommitted in the working tree, awaiting review.
 
 ## Status
 
-M0–M5.2 done and committed (M5.2 patients: `3056b41`), plus two hardening commits: the validation-error key leak (`2f5343e`) and SQLite REPLACE delete guards (`792cf2f`). M5.3 (therapist assignments): the **database foundation** (migration `0006_assignment_voids`: `voided_at` with CHECK, recreated partial unique index, four triggers, overlap preflight) is **committed** (`9f36102`). The **core service** (`app/services/assignments.py`: assign/reassign, end, void, `assignment_for_window`) is **committed** (`7c7fb35`). The void-/date-aware `patient_usage(…, *, today)` and `match_for_patient(…, *, on)` are implemented, **awaiting review and commit**. The M5.3 API and schemas and the template-match / period / deactivation warnings are **not implemented**; do not start them until told to. M5.4–M5.7 remain. See `docs/current-status.md`.
+M0–M5.2 done and committed (M5.2 patients: `3056b41`), plus two hardening commits: the validation-error key leak (`2f5343e`) and SQLite REPLACE delete guards (`792cf2f`). M5.3 (therapist assignments): the **database foundation** (migration `0006_assignment_voids`: `voided_at` with CHECK, recreated partial unique index, four triggers, overlap preflight) is **committed** (`9f36102`). The **core service** (`app/services/assignments.py`: assign/reassign, end, void, `assignment_for_window`) is **committed** (`7c7fb35`). The void-/date-aware `patient_usage(…, *, today)` and `match_for_patient(…, *, on)` are **committed** (`9d8770e`). The **timezone foundation** (`app/clock.py`, `BusinessToday`, `tzdata`) is implemented, **awaiting review and commit**. The M5.3 API and schemas and the template-match / period / deactivation warnings are **not implemented**; do not start them until told to. M5.4–M5.7 remain. See `docs/current-status.md`.
 
 ## What to read
 

@@ -17,7 +17,9 @@ Rules:
     prescriptions and unissued periods as warnings. Creating new assignments, prescriptions and
     periods for an inactive patient is refused by M5.3, M5.4 and M6;
   * ``updated_at`` moves (to the injected clock, whole seconds) only when a value changes; a
-    request that changes nothing writes neither ``updated_at`` nor an audit entry.
+    request that changes nothing writes neither ``updated_at`` nor an audit entry;
+  * ``now`` is a UTC timestamp (naive = UTC); where a service needs today's date it takes the
+    ``Europe/Athens`` business date of ``now`` (``app.clock.business_date``), never ``now.date()``.
 
 Search: ``query`` matches the start of words in the three name fields (every token must match),
 ignoring accents, case and final sigma; ``amka`` is an exact match. Lists and searches return
@@ -37,6 +39,7 @@ from sqlalchemy import String, func, literal, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.clock import business_date
 from app.models import GeneratedDocument, Patient, Period, Prescription, TherapistAssignment
 from app.services.audit import record_audit
 from app.text import (
@@ -340,7 +343,7 @@ def correct_amka(
     if new == row.amka:
         return Saved(row)  # nothing changes, nothing is audited
     _check_amka_free(session, new, row.id)
-    issued = patient_usage(session, row.id, today=now.date()).issued_documents
+    issued = patient_usage(session, row.id, today=business_date(now)).issued_documents
     if issued and not acknowledge_issued_documents:
         raise PatientError(
             "amka_change_needs_confirmation",
@@ -370,7 +373,7 @@ def set_patient_active(session: Session, patient_id: int, active: bool, now: dat
     _flush(session)
     warnings: list[PatientWarning] = []
     if not active:
-        usage = patient_usage(session, row.id, today=now.date())
+        usage = patient_usage(session, row.id, today=business_date(now))
         for code, count in (
             ("open_assignments", usage.open_assignments),
             ("draft_prescriptions", usage.draft_prescriptions),
