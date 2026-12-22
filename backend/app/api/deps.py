@@ -15,6 +15,11 @@ Transactions
   * Work that must persist even though the request fails (a failed login's
     counter) is returned as a normal response, never raised.
 
+Files: ``get_file_store`` gives a **read-only** view of the file store (``FileStore.existing``)
+rooted at ``app.state.file_store_root`` (the configured data directory). Building it touches
+nothing on disk, and it refuses every write; routes that need to write files must construct the
+normal ``FileStore`` themselves (none does yet).
+
 Time: ``get_clock`` gives the injected clock (naive UTC timestamps); ``BusinessToday`` gives
 today's ``Europe/Athens`` business date derived from it (``app.clock``). A route never takes a
 business date from ``clock().date()``.
@@ -37,6 +42,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.clock import business_date
 from app.db import best_effort_engine, make_engine, make_session_factory, read_only_engine
 from app.errors import ApiError
+from app.storage import FileStore
 
 SAFE_METHODS = frozenset({"GET", "HEAD"})
 
@@ -139,6 +145,13 @@ def get_database(request: Request) -> Database:
     return database
 
 
+def get_file_store(request: Request) -> FileStore:
+    """A read-only ``FileStore`` on the configured root, built per request: nothing is created,
+    cached or shared, and the Git-repository refusal applies. A missing root or file shows up
+    as a failed ``verify`` ("missing"), never as a side effect."""
+    return FileStore.existing(request.app.state.file_store_root)
+
+
 def get_clock(request: Request) -> Callable[[], datetime]:
     return request.app.state.clock
 
@@ -188,6 +201,7 @@ def get_read_db(request: Request) -> Iterator[Session]:
 DbSession = Annotated[Session, Depends(get_db, scope="function")]
 ReadDbSession = Annotated[Session, Depends(get_read_db, scope="function")]
 BusinessToday = Annotated[date, Depends(get_business_today)]
+ReadOnlyFileStore = Annotated[FileStore, Depends(get_file_store)]
 
 
 def allow_query(*names: str) -> Callable[[Request], None]:

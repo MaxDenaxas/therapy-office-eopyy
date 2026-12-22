@@ -162,3 +162,80 @@ def test_preview_folders_and_cleanup(store):
     os.utime(old, (past, past))
     assert store.cleanup_previews(older_than_seconds=24 * 3600) == 1
     assert not old.exists() and new.exists()
+
+
+# ---------------------------------------------------------------- read-only access (M5.3)
+def _listing(root):
+    return (
+        sorted(p.relative_to(root).as_posix() for p in root.rglob("*")) if root.exists() else None
+    )
+
+
+def test_existing_creates_nothing_even_for_a_missing_root(tmp_path):
+    root = tmp_path / "absent"
+    ro = FileStore.existing(root)
+    assert ro.read_only is True and ro.root == root.resolve()
+    assert not root.exists()
+    with pytest.raises(StorageError, match="is missing"):
+        ro.verify("templates/" + "0" * 64 + ".docx", "0" * 64)
+    assert not root.exists()
+
+
+def test_existing_leaves_an_existing_root_untouched(tmp_path):
+    root = tmp_path / "bare"
+    root.mkdir()
+    FileStore.existing(root)
+    assert _listing(root) == []  # no templates/documents/previews folders appear
+
+
+def test_existing_does_not_change_a_prepared_store(store):
+    before = _listing(store.root)
+    FileStore.existing(store.root)
+    assert _listing(store.root) == before
+
+
+def test_existing_refuses_a_root_inside_the_repository():
+    with pytest.raises(StorageError, match="inside a Git repository"):
+        FileStore.existing(REPO_ROOT / "storage")
+    assert not (REPO_ROOT / "storage").exists()
+
+
+def test_existing_verify_matches_the_normal_store(store, built):
+    stored = store.put_template(built.path)
+    ro = FileStore.existing(store.root)
+    assert ro.verify(stored.relative_path, stored.sha256) == store.verify(
+        stored.relative_path, stored.sha256
+    )
+    with pytest.raises(StorageError, match="altered"):
+        ro.verify(stored.relative_path, "f" * 64)
+    with pytest.raises(StorageError, match="is missing"):
+        ro.verify("templates/" + "1" * 64 + ".docx", "1" * 64)
+    with pytest.raises(StorageError, match="outside the file store"):
+        ro.verify("../outside.docx", "0" * 64)
+
+
+def test_existing_detects_an_altered_file(store, built):
+    stored = store.put_template(built.path)
+    stored.path.chmod(stat.S_IREAD | stat.S_IWRITE)
+    stored.path.write_bytes(b"tampered")
+    with pytest.raises(StorageError, match="altered"):
+        FileStore.existing(store.root).verify(stored.relative_path, stored.sha256)
+
+
+def test_existing_refuses_every_write_and_changes_nothing(tmp_path, built):
+    root = tmp_path / "ro"
+    ro = FileStore.existing(root)
+    for call in (
+        lambda: ro.put_template(built.path),
+        lambda: ro.put_document(built.path, "period-1-v1.docx"),
+        ro.new_preview_dir,
+        ro.cleanup_previews,
+    ):
+        with pytest.raises(StorageError, match="read-only"):
+            call()
+    assert not root.exists()
+
+
+def test_the_normal_constructor_is_not_read_only(store):
+    assert store.read_only is False
+    assert store.cleanup_previews() == 0

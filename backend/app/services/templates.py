@@ -32,7 +32,7 @@ from pydantic import ValidationError
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.documents import DocumentError, FieldMap, validate_template
+from app.documents import DocumentError, FieldMap, StorageError, validate_template
 from app.documents import locate as docx_locate
 from app.models import (
     AuditLog,
@@ -82,11 +82,26 @@ class TemplateConflict(TemplateLibraryError):
     pass
 
 
-class NoMatchingTemplate(TemplateLibraryError):
+class _MatchFailure(TemplateLibraryError):
+    """A matching failure with machine-readable metadata for the advisory check (M5.3).
+
+    ``reason`` is a fixed code and ``template_ids`` holds ids only; the message is unchanged and
+    for the administrator's eyes (it may name therapists), so the advisory check never passes it
+    on."""
+
+    def __init__(
+        self, message: str, *, reason: str | None = None, template_ids: Iterable[int] = ()
+    ) -> None:
+        super().__init__(message)
+        self.reason = reason
+        self.template_ids = tuple(template_ids)
+
+
+class NoMatchingTemplate(_MatchFailure):
     pass
 
 
-class AmbiguousTemplates(TemplateLibraryError):
+class AmbiguousTemplates(_MatchFailure):
     pass
 
 
@@ -495,6 +510,34 @@ def deactivate_template(session: Session, template_id: int) -> DocumentTemplate:
 
 
 # ---------------------------------------------------------------- matching
+# Fixed reason codes carried by NoMatchingTemplate / AmbiguousTemplates (never free text).
+REASON_NO_ASSIGNMENTS = "no_assignments"
+REASON_NO_TEMPLATE = "no_template"
+REASON_AMBIGUOUS = "ambiguous"
+REASON_INCONSISTENT = "inconsistent_configuration"
+REASON_INACTIVE = "inactive_record"
+REASON_INVALID_VERSION = "invalid_version"
+REASON_MAP_MISMATCH = "map_mismatch"
+REASON_FILE_MISSING = "missing"
+REASON_FILE_ALTERED = "altered"
+REASON_FILE_UNREADABLE = "unreadable"
+_CONFIGURATION_REASONS = frozenset(
+    {REASON_INCONSISTENT, REASON_INACTIVE, REASON_INVALID_VERSION, REASON_MAP_MISMATCH}
+)
+_FILE_REASONS = frozenset({REASON_FILE_MISSING, REASON_FILE_ALTERED, REASON_FILE_UNREADABLE})
+
+
+def _file_reason(error: DocumentError) -> str:
+    """Why ``FileStore.verify`` refused, from the store's fixed messages (never echoed)."""
+    text = str(error)
+    if isinstance(error, StorageError):
+        if "is missing" in text:
+            return REASON_FILE_MISSING
+        if "has been altered" in text:
+            return REASON_FILE_ALTERED
+    return REASON_FILE_UNREADABLE
+
+
 def match_template(session: Session, store: FileStore, pairs: Iterable[Pair]) -> MatchedTemplate:
     """The single active template whose configuration **exactly** equals the requested
     (therapy, therapist) pairs (D-28): no larger template, no smaller one, no other
@@ -509,18 +552,24 @@ def match_template(session: Session, store: FileStore, pairs: Iterable[Pair]) ->
     ).all()
     if not candidates:
         raise NoMatchingTemplate(
-            f"no active template for exactly {_describe(session, pairs)}; register and activate one"
+            f"no active template for exactly {_describe(session, pairs)}; "
+            "register and activate one",
+            reason=REASON_NO_TEMPLATE,
         )
     if len(candidates) > 1:
         names = ", ".join(t.name for t in candidates)
         raise AmbiguousTemplates(
             f"several active templates match {_describe(session, pairs)}: {names}; "
-            "deactivate all but one"
+            "deactivate all but one",
+            reason=REASON_AMBIGUOUS,
+            template_ids=[t.id for t in candidates],
         )
     template = candidates[0]
     if _pairs(session, template.id) != pairs:
         raise NoMatchingTemplate(
-            f"template {template.name!r} has an inconsistent configuration; it cannot be used"
+            f"template {template.name!r} has an inconsistent configuration; it cannot be used",
+            reason=REASON_INCONSISTENT,
+            template_ids=[template.id],
         )
     # An active template is not enough: its therapies and therapists must be active *now*
     # (M5.1 forbids deactivating them under an active template, but never rely on that alone).
@@ -531,20 +580,32 @@ def match_template(session: Session, store: FileStore, pairs: Iterable[Pair]) ->
     ] + [f"therapist #{th_id}" for _, th_id in pairs if not session.get(Therapist, th_id).active]
     if inactive:
         raise NoMatchingTemplate(
-            f"template {template.name!r} cannot be used: " + ", ".join(inactive) + " is inactive"
+            f"template {template.name!r} cannot be used: " + ", ".join(inactive) + " is inactive",
+            reason=REASON_INACTIVE,
+            template_ids=[template.id],
         )
     version = session.get(TemplateVersion, template.current_version_id)
     if version is None or version.validation_status != "valid":
-        raise NoMatchingTemplate(f"template {template.name!r} has no valid current version")
+        raise NoMatchingTemplate(
+            f"template {template.name!r} has no valid current version",
+            reason=REASON_INVALID_VERSION,
+            template_ids=[template.id],
+        )
     try:
         path = store.verify(version.storage_path, version.sha256)
     except DocumentError as e:
-        raise NoMatchingTemplate(f"template {template.name!r} cannot be used: {e}") from e
+        raise NoMatchingTemplate(
+            f"template {template.name!r} cannot be used: {e}",
+            reason=_file_reason(e),
+            template_ids=[template.id],
+        ) from e
     fmap = FieldMap.model_validate_json(version.field_map)
     selected = tuple(sorted(session.get(TherapyType, tt_id).code for tt_id, _ in pairs))
     if set(selected) != {b.therapy for b in fmap.blocks}:  # never render a mismatched map
         raise NoMatchingTemplate(
-            f"template {template.name!r}: its sections do not equal its configuration"
+            f"template {template.name!r}: its sections do not equal its configuration",
+            reason=REASON_MAP_MISMATCH,
+            template_ids=[template.id],
         )
     return MatchedTemplate(
         template.id,
@@ -585,5 +646,60 @@ def match_for_patient(
         )
     ).all()
     if not rows:
-        raise NoMatchingTemplate("the patient has no current therapist assignments")
+        raise NoMatchingTemplate(
+            "the patient has no current therapist assignments", reason=REASON_NO_ASSIGNMENTS
+        )
     return match_template(session, store, [(r.therapy_type_id, r.therapist_id) for r in rows])
+
+
+# ---------------------------------------------------------------- advisory check (M5.3)
+@dataclass(frozen=True)
+class TemplateWarning:
+    """An advisory outcome: ``code`` and ``reason`` are fixed strings, ``template_ids`` ids only
+    (no names, messages, file names or paths)."""
+
+    code: str
+    reason: str | None = None
+    template_ids: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True)
+class TemplateCheck:
+    """``warning`` is None when exactly one usable template covers the combination."""
+
+    on: date
+    template_id: int | None
+    warning: TemplateWarning | None
+
+
+def template_check_for_patient(
+    session: Session, store: FileStore, patient_id: int, *, on: date
+) -> TemplateCheck:
+    """Advisory: would the patient's assignments effective ``on`` that date find one usable
+    template? It is ``match_for_patient`` itself (every rule and the file hash check), with the
+    expected failures turned into fixed warning outcomes. It reads only: nothing is written to
+    the database, and ``store`` is only read (pass ``FileStore.existing``). ``OSError`` (a file
+    that cannot be read) is reported as ``template_file_unusable`` / ``unreadable``; other
+    exceptions are bugs and propagate. ``match_template`` itself is unchanged."""
+    try:
+        match = match_for_patient(session, store, patient_id, on=on)
+    except AmbiguousTemplates as e:
+        return TemplateCheck(on, None, TemplateWarning("template_ambiguous", None, e.template_ids))
+    except NoMatchingTemplate as e:
+        reason = e.reason
+        if reason == REASON_NO_ASSIGNMENTS:
+            warning = TemplateWarning("template_no_assignments")
+        elif reason in _CONFIGURATION_REASONS:
+            warning = TemplateWarning("template_configuration_invalid", reason, e.template_ids)
+        elif reason in _FILE_REASONS:
+            warning = TemplateWarning("template_file_unusable", reason, e.template_ids)
+        else:  # REASON_NO_TEMPLATE, and any future reason: the safe, generic outcome
+            warning = TemplateWarning("template_no_match")
+        return TemplateCheck(on, None, warning)
+    except OSError:  # never the message, file name or path
+        return TemplateCheck(on, None, TemplateWarning("template_file_unusable", "unreadable"))
+    except ValidationError:  # a stored field map that no longer parses
+        return TemplateCheck(
+            on, None, TemplateWarning("template_configuration_invalid", "invalid_version")
+        )
+    return TemplateCheck(on, match.template_id, None)

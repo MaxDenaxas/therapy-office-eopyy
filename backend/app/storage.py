@@ -10,6 +10,12 @@ made read-only; an existing stored file is never overwritten (an identical templ
 upload returns the existing file after re-hashing it); paths stored in the database
 are relative to the store root and are resolved without allowing ``..`` escapes;
 every read can be checked against the recorded SHA-256.
+
+``FileStore(root)`` prepares the layout (creates the folders) and is for code that writes.
+``FileStore.existing(root)`` is strictly read-only: it never creates or changes anything on disk
+(not even a missing root), keeps the Git-repository refusal, and offers only ``resolve`` and
+``verify``; every write method refuses. A missing root or file then simply fails ``verify``
+("missing"), so advisory checks can run without any filesystem side effect.
 """
 
 from __future__ import annotations
@@ -38,12 +44,32 @@ class StoredFile:
 
 
 class FileStore:
+    read_only = False
+
     def __init__(self, root: Path):
-        self.root = Path(root).resolve()
-        if any((p / ".git").exists() for p in [self.root, *self.root.parents]):
-            raise StorageError(f"storage root {self.root} is inside a Git repository")
+        self.root = self._checked_root(root)
         for sub in ("templates", "documents", "previews"):
             (self.root / sub).mkdir(parents=True, exist_ok=True)
+
+    @staticmethod
+    def _checked_root(root: Path) -> Path:
+        resolved = Path(root).resolve()
+        if any((p / ".git").exists() for p in [resolved, *resolved.parents]):
+            raise StorageError(f"storage root {resolved} is inside a Git repository")
+        return resolved
+
+    @classmethod
+    def existing(cls, root: Path) -> FileStore:
+        """A read-only view of a store: nothing is created or written, the root need not exist.
+        Only ``resolve`` and ``verify`` work; writing methods raise ``StorageError``."""
+        store = cls.__new__(cls)
+        store.root = cls._checked_root(root)
+        store.read_only = True
+        return store
+
+    def _writable(self) -> None:
+        if self.read_only:
+            raise StorageError("this file store is read-only")
 
     # ------------------------------------------------------------------ paths
     def resolve(self, relative_path: str) -> Path:
@@ -70,6 +96,7 @@ class FileStore:
     def put_template(self, source: Path) -> StoredFile:
         """Store an uploaded template (the upload itself is only read). The file must be
         a safe DOCX; an identical file already stored is reused after re-hashing."""
+        self._writable()
         info = inspect_docx(source)
         target = self.root / "templates" / f"{info.sha256}.docx"
         if target.exists():
@@ -83,6 +110,7 @@ class FileStore:
     def put_document(self, source: Path, name: str) -> StoredFile:
         """Store an issued file under ``documents/<name>``; ``name`` must be a plain file
         name (no folders, no patient data — callers use ids, e.g. 'period-12-v1.pdf')."""
+        self._writable()
         if not _NAME_RE.fullmatch(name) or name.endswith(".partial"):
             raise StorageError(f"invalid document file name {name!r}")
         expected = sha256_file(source)
@@ -104,12 +132,14 @@ class FileStore:
 
     # ------------------------------------------------------------------ previews
     def new_preview_dir(self) -> Path:
+        self._writable()
         path = self.root / "previews" / uuid.uuid4().hex
         path.mkdir()
         return path
 
     def cleanup_previews(self, older_than_seconds: float = 24 * 3600) -> int:
         """Delete preview folders older than the given age. Returns how many were removed."""
+        self._writable()
         cutoff = time.time() - older_than_seconds
         removed = 0
         for entry in (self.root / "previews").iterdir():

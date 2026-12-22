@@ -20,7 +20,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from app import __version__
-from app.api import auth, health, patients, reference
+from app.api import assignments, auth, health, patients, reference
 from app.api.deps import Database, utc_now
 from app.clock import business_timezone
 from app.config import Settings, get_settings
@@ -63,6 +63,9 @@ def create_app(
     )
     app.state.database = database
     app.state.clock = clock or utc_now
+    # only the root path: the file store is never built (or its folders created) at startup;
+    # requests get a read-only view through ``app.api.deps.get_file_store``
+    app.state.file_store_root = settings.data_dir
     app.dependency_overrides[get_settings] = lambda: settings
     install_error_handlers(app)
     install_security(app)
@@ -74,6 +77,7 @@ def create_app(
     app.include_router(reference.therapy_types, prefix="/api")
     app.include_router(reference.therapists, prefix="/api")
     app.include_router(patients.patients, prefix="/api")
+    app.include_router(assignments.assignments, prefix="/api")
 
     # Serve the built frontend (one process, one port). Mounted last so /api wins.
     if settings.frontend_dist is not None:

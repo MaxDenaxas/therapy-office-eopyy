@@ -74,8 +74,11 @@ class ReferenceWarning:
 
 @dataclass
 class Saved:
+    """``changed`` is False only for an idempotent activate/deactivate that wrote nothing."""
+
     item: Any
     warnings: list[ReferenceWarning] = field(default_factory=list)
+    changed: bool = True
 
 
 # ---------------------------------------------------------------- helpers
@@ -261,10 +264,13 @@ def update_therapy_type(session: Session, type_id: int, changes: Mapping[str, An
     return Saved(row, _therapy_type_warnings(session, row))
 
 
-def set_therapy_type_active(session: Session, type_id: int, active: bool) -> TherapyType:
+def set_therapy_type_active(session: Session, type_id: int, active: bool) -> Saved:
+    """Deactivating is refused while an active template uses the type; otherwise it is always
+    allowed. This changes and audits only: the advisory ``open_assignments`` warning is the
+    caller's, computed after its commit (``assignments.open_assignments_warnings``)."""
     row = get_therapy_type(session, type_id)
     if row.active == active:
-        return row  # idempotent: nothing changes, nothing is audited
+        return Saved(row, changed=False)  # idempotent: nothing changes, nothing is audited
     if not active:
         _refuse_while_in_active_template(
             session,
@@ -283,7 +289,7 @@ def set_therapy_type_active(session: Session, type_id: int, active: bool) -> The
         row.id,
     )
     _flush(session)
-    return row
+    return Saved(row)
 
 
 # ---------------------------------------------------------------- therapists
@@ -350,10 +356,11 @@ def update_therapist(session: Session, therapist_id: int, changes: Mapping[str, 
     return Saved(row, _therapist_warnings(session, row))
 
 
-def set_therapist_active(session: Session, therapist_id: int, active: bool) -> Therapist:
+def set_therapist_active(session: Session, therapist_id: int, active: bool) -> Saved:
+    """As ``set_therapy_type_active``, for a therapist."""
     row = get_therapist(session, therapist_id)
     if row.active == active:
-        return row
+        return Saved(row, changed=False)
     if not active:
         _refuse_while_in_active_template(
             session,
@@ -372,7 +379,7 @@ def set_therapist_active(session: Session, therapist_id: int, active: bool) -> T
         row.id,
     )
     _flush(session)
-    return row
+    return Saved(row)
 
 
 __all__ = [

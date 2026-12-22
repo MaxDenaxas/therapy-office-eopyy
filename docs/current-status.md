@@ -1,16 +1,30 @@
 # Current status
 
-Updated 2026-12-01. Roadmap: `ARCHITECTURE.md` §8. Decisions: `DECISIONS.md`.
+Updated 2026-12-22. Roadmap: `ARCHITECTURE.md` §8. Decisions: `DECISIONS.md`.
 
-**Git baseline:** branch `main` at `9d8770e` (`Make patient usage and template matching date-aware`), pushed; `main` = `origin/main`. `792cf2f`, `9f36102`, `7c7fb35` and `9d8770e` are all pushed. The timezone foundation below is uncommitted.
+**Git baseline:** branch `main` at `719be51` (`Add Athens business date handling`), pushed; `main` = `origin/main` (0 ahead / 0 behind). `792cf2f`, `9f36102`, `7c7fb35`, `9d8770e` and `719be51` are all pushed. The M5.3 API and warnings work below is **uncommitted**.
 
 ## Milestones
 
 - **M0–M4 committed** (`aa46d3b`); **M5.0 committed** (`33e4958`); **M5.1 committed** (`2a20cd3`).
 - **M5.2 Patients committed** (`3056b41`), followed by two hardening commits: the validation-error key leak (`2f5343e`) and SQLite REPLACE delete guards via `recursive_triggers=ON` (`792cf2f`). Details: `ARCHITECTURE.md` §5.7, §5.10, §5.14, D-36–D-42.
-- **M5.3 Therapist assignments:** database foundation (`9f36102`), core service (`7c7fb35`) and void-/date-aware usage and patient matching (`9d8770e`) are **committed and pushed**. The **timezone foundation (Europe/Athens business dates) is implemented, awaiting review. Not committed.** API, schemas, warnings (template match, periods, deactivation) and frontend are **not** implemented yet. M5.4–M5.7 follow.
+- **M5.3 Therapist assignments:** database foundation (`9f36102`), core service (`7c7fb35`) and void-/date-aware usage and patient matching (`9d8770e`) and the timezone foundation (`719be51`) are **committed and pushed**. The read-only file store, template advisory check, assignment views and period warnings, the assignment API and the deactivation warnings are **implemented and reviewed, not committed** (next section). The M5.3 frontend is **not** implemented. M5.4–M5.7 follow.
 
-## Timezone foundation: Europe/Athens business dates (uncommitted, awaiting review)
+## M5.3 assignment API and advisory warnings (uncommitted, awaiting approval)
+
+Implemented in reviewed steps on top of `719be51`. No schema or migration change, no frontend change.
+
+- **Read-only file store** (`app/storage.py`): `FileStore.existing(root)` creates nothing on disk (not even a missing root), keeps the Git-repository refusal and refuses `put_template`, `put_document`, `new_preview_dir` and `cleanup_previews` (`StorageError`). `create_app` stores only `app.state.file_store_root`; `app/api/deps.py` builds one per request (`get_file_store`, `ReadOnlyFileStore`).
+- **Template advisory check** (`app/services/templates.py`): `NoMatchingTemplate` / `AmbiguousTemplates` carry `reason` and `template_ids` (messages unchanged); `template_check_for_patient(session, store, patient_id, *, on)` wraps `match_for_patient` and returns a warning code (`template_no_assignments`, `template_no_match`, `template_ambiguous`, `template_configuration_invalid`, `template_file_unusable`) with a fixed reason and template ids, never a message, file name or path.
+- **Views and warnings** (`app/services/assignments.py`): `history_view` / `assignment_view` (one joined query; therapy type and therapist names, never patient data; ownership checked) with `status` by precedence voided → ended → upcoming → current on the caller's business date. `periods_overlapping` (inverted range refused). `warnings_for_assign` / `_end` / `_void`: affected range assign D → [D, ∞), end E → [E+1, ∞), void → none; one code per affected period (`period_unassigned` > `period_crosses_assignment_change` > `period_partly_unassigned` > `period_therapist_differs`; none when the stored therapist covers the window); `issued_ids` ⊆ `ids`, reopened draft periods count as not issued; template check on `valid_from` / `valid_to + 1` (skipped at the upper date bound) / the voided row's `valid_from`. Two queries for the period part, whatever the number of periods. No snapshot is changed and nothing is resynchronised.
+- **Assignment API** (`app/api/assignments.py`, `app/schemas/assignments.py`): `GET/POST /api/patients/{pid}/assignments`, `POST …/{aid}/end`, `POST …/{aid}/void`; `protected_router`, no query parameters, no PATCH/DELETE; strict bodies (real integers, `YYYY-MM-DD` dates, unknown fields refused without naming them); another patient's assignment is 404. Errors: `not_found` 404, `invalid_value` 422, an explicit set of ten conflict codes 409; any other service code is re-raised (generic 500 via `CrashGuard`).
+- **Deactivation warnings** (`app/services/assignments.py`, `app/services/reference.py`, `app/api/reference.py`): deactivating a therapist or therapy type returns `open_assignments` with the ids of its current and upcoming assignments (not voided, `valid_to` open or ≥ the Athens business date; one query). The active-template refusal still comes first; activation never warns; no assignment changes. `set_*_active` no longer takes `today`; `Saved.changed` is False only for an idempotent repeat, which runs no advisory.
+- **Advisory isolation:** every route above with warnings commits the primary change itself (`db.commit()`), then computes the warnings in a fresh `Database.transaction(read_only=True)`. Any failure there (including opening the transaction) keeps the change and returns the fixed warning `advisory_unavailable`; only the exception type is logged. Mutation, refusal, unknown-id and commit failures are not caught by it.
+- **Tests (new or extended):** `tests/assignments/test_api.py` (64), `test_views.py` (20), `test_warnings.py` (33), `tests/reference/test_open_assignment_warnings.py` (37), `tests/templates/test_template_check.py` (24), `tests/integration/test_file_store_wiring.py` (9), `tests/documents/test_pipeline_and_storage.py` (+8 read-only store tests).
+- **Validation (2026-12-22, uncommitted working tree):** backend full suite **1799 passed**, 0 failed, 0 skipped (1604 + 195 new); ruff check clean and format clean (149 files); `check_repo.py --staged`, `--all`, `--history` passed, plus the guard's path and content checks over the 18 modified/untracked files, these two docs included (no problems); spike `test_spike.py` 27 passed; frontend typecheck, tests (4 passed) and build OK.
+- **Deferred:** M5.3 frontend; `ARCHITECTURE.md` (§5.1/§5.3/§5.7/§8) and `DECISIONS.md` entries for the warning rules (planned D-44) and read-only store access (planned D-45). Non-blocking review notes: reference routes still accept unknown query parameters (pre-existing); the open-assignment date condition exists in both `open_assignment_ids` and `patient_usage` (a consistency test guards it); the module docstring of `app/services/assignments.py` still says to call `warnings_for_*` "in the same transaction", whereas the API calls them after the commit in a fresh read-only transaction.
+
+## Timezone foundation: Europe/Athens business dates (committed `719be51`)
 
 Approved convention (design review completed before implementation): **timestamps stay UTC; business calendar dates are `Europe/Athens`; no business operation derives "today" from a UTC date; Windows supported; `tzdata` required; fail closed if the zone cannot be loaded.** Details: `ARCHITECTURE.md` §5.15, D-43.
 
@@ -69,15 +83,15 @@ Verified in the implementation session (2026-12-01): backend full suite **1604 p
 - Open points: M5.3/M5.4/M6 must refuse new assignments, prescriptions and periods for inactive patients (D-41); M7's preview hash must include the patient fields.
 - Known limitation (Decision W): names containing U+200C ZERO WIDTH NON-JOINER or U+200D ZERO WIDTH JOINER — used in some Persian and Indic spellings — are currently rejected with other Cf format characters. Supporting them between letters would require a separate explicit design decision.
 
-## Privacy follow-up: unknown JSON keys echoed in validation errors (FIXED, not yet committed)
+## Privacy follow-up: unknown JSON keys echoed in validation errors (fixed, committed `2f5343e`)
 
 **History.** Pre-existing (M5.0/M5.1), found during the M5.2 review and not part of M5.2. A request body with an unknown **key** got a 422 whose `loc` contained that key (Pydantic `extra_forbidden`; `app/errors.py` passed `loc` through), and a key could be personal data such as an AMKA. It affected the M5.1 therapy-type and therapist endpoints (`/api/therapy-types`, `/api/therapists`) and the M5.0 **public** `POST /api/auth/login`; the patient routes were not affected (their request schemas refuse unknown keys without naming them).
 
-**Fix (implemented, awaiting commit).** Central, in `backend/app/errors.py` (`_safe_loc`): for `extra_forbidden` errors the last `loc` element, the unexpected key, is dropped *before* the existing 6-element cut, so `["body", "<key>"]` becomes `["body"]`. The response shape, status, messages, the 20-error cap and the locations of every other error (known fields, missing fields, query, path, JSON decode) are unchanged; no request schema changed.
+**Fix (committed in `2f5343e`).** Central, in `backend/app/errors.py` (`_safe_loc`): for `extra_forbidden` errors the last `loc` element, the unexpected key, is dropped *before* the existing 6-element cut, so `["body", "<key>"]` becomes `["body"]`. The response shape, status, messages, the 20-error cap and the locations of every other error (known fields, missing fields, query, path, JSON decode) are unchanged; no request schema changed.
 
 **Tests.** `backend/tests/auth/test_validation_key_privacy.py` (13 tests): synthetic AMKA and Greek-name keys on therapy types and therapists (POST and PATCH), the public login and the patient routes (their own protection, unchanged) are never echoed and give `["body"]`; known-field errors keep their location; nested keys, deep locations and the error cap are covered through test-only routes. Run against the old behaviour, 8 of them fail. Full backend suite with the fix: **1317 passed**, 0 failed; ruff, `check_repo.py --all`/`--history` and the 27 spike tests pass.
 
-**Status.** Implemented and verified, **not yet committed**. Remaining caveat: the guarantee covers keys as error *locations*. A future request model with a free-form `dict[str, X]` field could still put a client key in `loc` when a *value* fails validation; no schema has one today.
+**Status.** Committed (`2f5343e`). Remaining caveat: the guarantee covers keys as error *locations*. A future request model with a free-form `dict[str, X]` field could still put a client key in `loc` when a *value* fails validation; no schema has one today.
 
 ## Latest verified results (M5.1, run in the implementation session)
 
@@ -118,7 +132,7 @@ The database does not stop a raw write from switching a template back on while o
 
 Q-03 (fewer dates than authorized: blocks issuing), Q-01/Q-06 (before real use), U-01–U-04 (before prescriptions, M5.4–M5.5). See `DECISIONS.md`.
 
-## M5.0 review fixes (applied, uncommitted)
+## M5.0 review fixes (committed with M5.0, `33e4958`)
 
 1. **Server log privacy:** an outermost `CrashGuard` (`app/errors.py`) answers unexpected errors itself, so uvicorn never logs the traceback and exception message; logs carry the exception type and a request id. Verified with a real uvicorn subprocess.
 2. **No write lock for authenticated reads:** session checks run read-only; the once-a-minute `last_seen_at` refresh is a separate best-effort write (200 ms lock wait, skipped when busy).
