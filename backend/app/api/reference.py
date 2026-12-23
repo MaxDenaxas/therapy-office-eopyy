@@ -28,6 +28,7 @@ from typing import Annotated
 from fastapi import Depends, Path
 
 from app.api.deps import BusinessToday, Database, DbSession, get_database
+from app.api.responses import error_responses
 from app.auth.dependencies import protected_router
 from app.errors import ApiError, exception_type_names
 from app.schemas.reference import (
@@ -89,12 +90,25 @@ def _open_assignments(
 
 
 # ---------------------------------------------------------------- therapy types
-@therapy_types.get("", response_model=TherapyTypeList)
+@therapy_types.get(
+    "",
+    response_model=TherapyTypeList,
+    responses=error_responses(unsafe=False, validated=True),
+)
 def list_therapy_types(db: DbSession, active: bool | None = None):
     return {"items": service.list_therapy_types(db, active)}
 
 
-@therapy_types.post("", status_code=201, response_model=TherapyTypeResponse)
+@therapy_types.post(
+    "",
+    status_code=201,
+    response_model=TherapyTypeResponse,
+    responses=error_responses(
+        unsafe=True,
+        conflicts=("duplicate_code", "duplicate_eopyy_code", "constraint_violation"),
+        validated=True,
+    ),
+)
 def create_therapy_type(body: TherapyTypeCreate, db: DbSession):
     try:
         saved = service.create_therapy_type(db, body.model_dump())
@@ -103,7 +117,11 @@ def create_therapy_type(body: TherapyTypeCreate, db: DbSession):
     return {"item": saved.item, "warnings": _warnings(saved)}
 
 
-@therapy_types.get("/{type_id}", response_model=TherapyTypeResponse)
+@therapy_types.get(
+    "/{type_id}",
+    response_model=TherapyTypeResponse,
+    responses=error_responses(unsafe=False, not_found=True, validated=True),
+)
 def get_therapy_type(type_id: RecordId, db: DbSession):
     try:
         return {"item": service.get_therapy_type(db, type_id), "warnings": []}
@@ -111,7 +129,16 @@ def get_therapy_type(type_id: RecordId, db: DbSession):
         raise _http(exc) from None
 
 
-@therapy_types.patch("/{type_id}", response_model=TherapyTypeResponse)
+@therapy_types.patch(
+    "/{type_id}",
+    response_model=TherapyTypeResponse,
+    responses=error_responses(
+        unsafe=True,
+        not_found=True,
+        conflicts=("duplicate_code", "duplicate_eopyy_code", "code_locked", "constraint_violation"),
+        validated=True,
+    ),
+)
 def update_therapy_type(type_id: RecordId, body: TherapyTypeUpdate, db: DbSession):
     try:
         saved = service.update_therapy_type(db, type_id, body.changes())
@@ -120,7 +147,16 @@ def update_therapy_type(type_id: RecordId, body: TherapyTypeUpdate, db: DbSessio
     return {"item": saved.item, "warnings": _warnings(saved)}
 
 
-@therapy_types.post("/{type_id}/deactivate", response_model=TherapyTypeResponse)
+@therapy_types.post(
+    "/{type_id}/deactivate",
+    response_model=TherapyTypeResponse,
+    responses=error_responses(
+        unsafe=True,
+        not_found=True,
+        conflicts=("in_use_by_active_template", "constraint_violation"),
+        validated=True,
+    ),
+)
 def deactivate_therapy_type(
     type_id: RecordId, db: DbSession, database: DatabaseDep, today: BusinessToday
 ):
@@ -133,7 +169,13 @@ def deactivate_therapy_type(
     return {"item": saved.item, "warnings": warnings}
 
 
-@therapy_types.post("/{type_id}/activate", response_model=TherapyTypeResponse)
+@therapy_types.post(
+    "/{type_id}/activate",
+    response_model=TherapyTypeResponse,
+    responses=error_responses(
+        unsafe=True, not_found=True, conflicts=("constraint_violation",), validated=True
+    ),
+)
 def activate_therapy_type(type_id: RecordId, db: DbSession):
     try:
         saved = service.set_therapy_type_active(db, type_id, True)
@@ -143,12 +185,21 @@ def activate_therapy_type(type_id: RecordId, db: DbSession):
 
 
 # ---------------------------------------------------------------- therapists
-@therapists.get("", response_model=TherapistList)
+@therapists.get(
+    "",
+    response_model=TherapistList,
+    responses=error_responses(unsafe=False, validated=True),
+)
 def list_therapists(db: DbSession, active: bool | None = None):
     return {"items": service.list_therapists(db, active)}
 
 
-@therapists.post("", status_code=201, response_model=TherapistResponse)
+@therapists.post(
+    "",
+    status_code=201,
+    response_model=TherapistResponse,
+    responses=error_responses(unsafe=True, conflicts=("constraint_violation",), validated=True),
+)
 def create_therapist(body: TherapistCreate, db: DbSession):
     try:
         saved = service.create_therapist(db, body.model_dump())
@@ -157,7 +208,11 @@ def create_therapist(body: TherapistCreate, db: DbSession):
     return {"item": saved.item, "warnings": _warnings(saved)}
 
 
-@therapists.get("/{therapist_id}", response_model=TherapistResponse)
+@therapists.get(
+    "/{therapist_id}",
+    response_model=TherapistResponse,
+    responses=error_responses(unsafe=False, not_found=True, validated=True),
+)
 def get_therapist(therapist_id: RecordId, db: DbSession):
     try:
         return {"item": service.get_therapist(db, therapist_id), "warnings": []}
@@ -165,7 +220,16 @@ def get_therapist(therapist_id: RecordId, db: DbSession):
         raise _http(exc) from None
 
 
-@therapists.patch("/{therapist_id}", response_model=TherapistResponse)
+@therapists.patch(
+    "/{therapist_id}",
+    response_model=TherapistResponse,
+    responses=error_responses(
+        unsafe=True,
+        not_found=True,
+        conflicts=("identity_locked", "constraint_violation"),
+        validated=True,
+    ),
+)
 def update_therapist(therapist_id: RecordId, body: TherapistUpdate, db: DbSession):
     try:
         saved = service.update_therapist(db, therapist_id, body.changes())
@@ -174,7 +238,16 @@ def update_therapist(therapist_id: RecordId, body: TherapistUpdate, db: DbSessio
     return {"item": saved.item, "warnings": _warnings(saved)}
 
 
-@therapists.post("/{therapist_id}/deactivate", response_model=TherapistResponse)
+@therapists.post(
+    "/{therapist_id}/deactivate",
+    response_model=TherapistResponse,
+    responses=error_responses(
+        unsafe=True,
+        not_found=True,
+        conflicts=("in_use_by_active_template", "constraint_violation"),
+        validated=True,
+    ),
+)
 def deactivate_therapist(
     therapist_id: RecordId, db: DbSession, database: DatabaseDep, today: BusinessToday
 ):
@@ -187,7 +260,13 @@ def deactivate_therapist(
     return {"item": saved.item, "warnings": warnings}
 
 
-@therapists.post("/{therapist_id}/activate", response_model=TherapistResponse)
+@therapists.post(
+    "/{therapist_id}/activate",
+    response_model=TherapistResponse,
+    responses=error_responses(
+        unsafe=True, not_found=True, conflicts=("constraint_violation",), validated=True
+    ),
+)
 def activate_therapist(therapist_id: RecordId, db: DbSession):
     try:
         saved = service.set_therapist_active(db, therapist_id, True)

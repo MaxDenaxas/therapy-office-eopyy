@@ -1,0 +1,3 @@
+# The contract files are compared as text by tests: keep LF line endings on every platform.
+*.json text eol=lf
+*.md text eol=lf

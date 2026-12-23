@@ -39,6 +39,15 @@ PUBLIC_API_ROUTES = frozenset(
 DOCS_ROUTES = frozenset({"/api/docs", "/api/docs/oauth2-redirect", "/api/openapi.json"})
 
 
+API_DESCRIPTION = (
+    "Local API of the Therapy Office. Every error body is JSON with a stable `code`; "
+    "contracts/codes.md catalogues all codes and warnings. Statuses listed per operation are the "
+    "ones that operation can return. Not listed per operation: 404 `not_found` for an unknown "
+    "path and 405 `method_not_allowed` (with an `Allow` header) for a known path called with "
+    "another method."
+)
+
+
 def create_app(
     settings: Settings | None = None, clock: Callable[[], datetime] | None = None
 ) -> FastAPI:
@@ -53,6 +62,7 @@ def create_app(
 
     app = FastAPI(
         title="Therapy Office",
+        description=API_DESCRIPTION,
         version=__version__,
         # The interactive docs are a development aid only.
         docs_url="/api/docs" if settings.environment == "development" else None,

@@ -20,9 +20,11 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.deps import DbSession, get_clock
+from app.api.responses import error_responses
 from app.auth import service
 from app.auth.dependencies import SESSION_COOKIE, Admin, current_session, protected_router
 from app.errors import error_response
+from app.schemas.auth import ErrorCode, LoginLocked, LoginSucceeded, SessionStatus
 
 public = APIRouter(prefix="/auth", tags=["auth"])
 protected = protected_router(prefix="/auth", tags=["auth"])
@@ -32,6 +34,37 @@ class LoginRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     username: str = Field(min_length=1, max_length=64)
     password: str = Field(min_length=1, max_length=1024)
+
+
+# OpenAPI only (G0, FR-02): the routes return hand-built ``JSONResponse`` objects (they set or
+# clear the cookie), so these declarations document the bodies without serialising anything.
+LOGIN_RESPONSES: dict[int | str, dict] = {
+    **error_responses(unsafe=True, protected=False, validated=True),
+    200: {"model": LoginSucceeded, "description": "Logged in; sets the session cookie."},
+    401: {
+        "model": ErrorCode,
+        "description": "invalid_credentials: unknown username, wrong password or no "
+        "administrator (one answer for all three).",
+    },
+    429: {
+        "model": LoginLocked,
+        "description": "login_locked: too many failed attempts; see the Retry-After header.",
+        "headers": {
+            "Retry-After": {
+                "description": "Seconds until the next attempt is accepted.",
+                "schema": {"type": "integer"},
+            }
+        },
+    },
+}
+SESSION_RESPONSES: dict[int | str, dict] = {
+    **error_responses(unsafe=False, protected=False),
+    200: {
+        "model": SessionStatus,
+        "description": "The live session's CSRF token and expiry, or authenticated=false "
+        "(a cookie that names no live session is cleared).",
+    },
+}
 
 
 def _iso_utc(value: datetime) -> str:
@@ -61,7 +94,7 @@ def _clear_cookie(response: Response, request: Request) -> None:
     )
 
 
-@public.post("/login")
+@public.post("/login", responses=LOGIN_RESPONSES)
 def login(
     body: LoginRequest, request: Request, db: DbSession, clock=Depends(get_clock)
 ) -> JSONResponse:
@@ -89,7 +122,7 @@ def login(
     return response
 
 
-@public.get("/session")
+@public.get("/session", responses=SESSION_RESPONSES)
 def session_status(request: Request) -> JSONResponse:
     context = current_session(request)
     if context is None:
@@ -108,7 +141,7 @@ def session_status(request: Request) -> JSONResponse:
     )
 
 
-@protected.post("/logout", status_code=204)
+@protected.post("/logout", status_code=204, responses=error_responses(unsafe=True))
 def logout(admin: Admin, request: Request, db: DbSession, clock=Depends(get_clock)) -> Response:
     now = clock()
     service.logout(db, admin.session_id, now)

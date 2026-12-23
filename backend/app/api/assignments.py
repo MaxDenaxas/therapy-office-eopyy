@@ -44,6 +44,7 @@ from app.api.deps import (
     get_clock,
     get_database,
 )
+from app.api.responses import error_responses
 from app.auth.dependencies import protected_router
 from app.errors import ApiError, exception_type_names
 from app.schemas.assignments import (
@@ -138,7 +139,14 @@ def _advisory(
         return [AdvisoryWarning(code=ADVISORY_UNAVAILABLE)]
 
 
-@assignments.get("", response_model=AssignmentList, dependencies=NO_QUERY)
+@assignments.get(
+    "",
+    response_model=AssignmentList,
+    dependencies=NO_QUERY,
+    responses=error_responses(
+        unsafe=False, not_found=True, unprocessable=("unknown_query_parameter",)
+    ),
+)
 def list_assignments(patient_id: RecordId, db: DbSession, today: BusinessToday):
     try:
         patient_service.get_patient(db, patient_id)
@@ -148,7 +156,25 @@ def list_assignments(patient_id: RecordId, db: DbSession, today: BusinessToday):
     return {"items": [_out(v) for v in views]}
 
 
-@assignments.post("", status_code=201, response_model=AssignmentCreated, dependencies=NO_QUERY)
+@assignments.post(
+    "",
+    status_code=201,
+    response_model=AssignmentCreated,
+    dependencies=NO_QUERY,
+    responses=error_responses(
+        unsafe=True,
+        not_found=True,
+        conflicts=(
+            "inactive_patient",
+            "inactive_therapy_type",
+            "inactive_therapist",
+            "already_assigned",
+            "overlapping_assignment",
+            "constraint_violation",
+        ),
+        unprocessable=("unknown_query_parameter", "invalid_value"),
+    ),
+)
 def create_assignment(
     patient_id: RecordId,
     body: AssignmentCreate,
@@ -182,7 +208,17 @@ def create_assignment(
     )
 
 
-@assignments.post("/{assignment_id}/end", response_model=AssignmentChanged, dependencies=NO_QUERY)
+@assignments.post(
+    "/{assignment_id}/end",
+    response_model=AssignmentChanged,
+    dependencies=NO_QUERY,
+    responses=error_responses(
+        unsafe=True,
+        not_found=True,
+        conflicts=("not_open", "voided", "constraint_violation"),
+        unprocessable=("unknown_query_parameter", "invalid_value"),
+    ),
+)
 def end_assignment(
     patient_id: RecordId,
     assignment_id: RecordId,
@@ -208,7 +244,17 @@ def end_assignment(
     return AssignmentChanged(item=_out(item), warnings=warnings)
 
 
-@assignments.post("/{assignment_id}/void", response_model=AssignmentChanged, dependencies=NO_QUERY)
+@assignments.post(
+    "/{assignment_id}/void",
+    response_model=AssignmentChanged,
+    dependencies=NO_QUERY,
+    responses=error_responses(
+        unsafe=True,
+        not_found=True,
+        conflicts=("already_voided", "assignment_in_use", "constraint_violation"),
+        unprocessable=("unknown_query_parameter",),
+    ),
+)
 def void_assignment(
     patient_id: RecordId,
     assignment_id: RecordId,

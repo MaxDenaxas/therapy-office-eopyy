@@ -23,6 +23,7 @@ from typing import Annotated
 from fastapi import Depends, Path, Query
 
 from app.api.deps import BusinessToday, DbSession, ReadDbSession, allow_query, get_clock
+from app.api.responses import error_responses
 from app.auth.dependencies import protected_router
 from app.errors import ApiError
 from app.schemas.patients import (
@@ -80,6 +81,7 @@ def _page(page: service.Page) -> dict:
     "",
     response_model=PatientPage,
     dependencies=[Depends(allow_query("active", "offset", "limit"))],
+    responses=error_responses(unsafe=False, unprocessable=("unknown_query_parameter",)),
 )
 def list_patients(
     db: DbSession,
@@ -90,7 +92,14 @@ def list_patients(
     return _page(service.list_patients(db, active, offset, limit))
 
 
-@patients.post("/search", response_model=PatientPage, dependencies=NO_QUERY)
+@patients.post(
+    "/search",
+    response_model=PatientPage,
+    dependencies=NO_QUERY,
+    responses=error_responses(
+        unsafe=True, unprocessable=("unknown_query_parameter", "invalid_query")
+    ),
+)
 def search_patients(body: PatientSearch, db: ReadDbSession):
     try:
         page = service.search_patients(
@@ -106,7 +115,17 @@ def search_patients(body: PatientSearch, db: ReadDbSession):
     return _page(page)
 
 
-@patients.post("", status_code=201, response_model=PatientResponse, dependencies=NO_QUERY)
+@patients.post(
+    "",
+    status_code=201,
+    response_model=PatientResponse,
+    dependencies=NO_QUERY,
+    responses=error_responses(
+        unsafe=True,
+        conflicts=("duplicate_amka", "constraint_violation"),
+        unprocessable=("unknown_query_parameter",),
+    ),
+)
 def create_patient(body: PatientCreate, db: DbSession, clock: Clock):
     try:
         return _saved(service.create_patient(db, body.model_dump(), clock()))
@@ -114,7 +133,14 @@ def create_patient(body: PatientCreate, db: DbSession, clock: Clock):
         raise _http(exc) from None
 
 
-@patients.get("/{patient_id}", response_model=PatientDetailResponse, dependencies=NO_QUERY)
+@patients.get(
+    "/{patient_id}",
+    response_model=PatientDetailResponse,
+    dependencies=NO_QUERY,
+    responses=error_responses(
+        unsafe=False, not_found=True, unprocessable=("unknown_query_parameter",)
+    ),
+)
 def get_patient(patient_id: RecordId, db: DbSession, today: BusinessToday):
     try:
         row = service.get_patient(db, patient_id)
@@ -124,7 +150,17 @@ def get_patient(patient_id: RecordId, db: DbSession, today: BusinessToday):
     return {"item": PatientDetail.model_validate(row), "usage": UsageOut(**usage.__dict__)}
 
 
-@patients.patch("/{patient_id}", response_model=PatientResponse, dependencies=NO_QUERY)
+@patients.patch(
+    "/{patient_id}",
+    response_model=PatientResponse,
+    dependencies=NO_QUERY,
+    responses=error_responses(
+        unsafe=True,
+        not_found=True,
+        conflicts=("constraint_violation",),
+        unprocessable=("unknown_query_parameter",),
+    ),
+)
 def update_patient(patient_id: RecordId, body: PatientUpdate, db: DbSession, clock: Clock):
     try:
         return _saved(service.update_patient(db, patient_id, body.changes(), clock()))
@@ -132,7 +168,17 @@ def update_patient(patient_id: RecordId, body: PatientUpdate, db: DbSession, clo
         raise _http(exc) from None
 
 
-@patients.post("/{patient_id}/amka", response_model=PatientResponse, dependencies=NO_QUERY)
+@patients.post(
+    "/{patient_id}/amka",
+    response_model=PatientResponse,
+    dependencies=NO_QUERY,
+    responses=error_responses(
+        unsafe=True,
+        not_found=True,
+        conflicts=("duplicate_amka", "amka_change_needs_confirmation", "constraint_violation"),
+        unprocessable=("unknown_query_parameter",),
+    ),
+)
 def correct_amka(patient_id: RecordId, body: AmkaCorrection, db: DbSession, clock: Clock):
     try:
         saved = service.correct_amka(
@@ -143,7 +189,17 @@ def correct_amka(patient_id: RecordId, body: AmkaCorrection, db: DbSession, cloc
     return _saved(saved)
 
 
-@patients.post("/{patient_id}/deactivate", response_model=PatientResponse, dependencies=NO_QUERY)
+@patients.post(
+    "/{patient_id}/deactivate",
+    response_model=PatientResponse,
+    dependencies=NO_QUERY,
+    responses=error_responses(
+        unsafe=True,
+        not_found=True,
+        conflicts=("constraint_violation",),
+        unprocessable=("unknown_query_parameter",),
+    ),
+)
 def deactivate_patient(
     patient_id: RecordId, db: DbSession, clock: Clock, body: EmptyBody | None = None
 ):
@@ -153,7 +209,17 @@ def deactivate_patient(
         raise _http(exc) from None
 
 
-@patients.post("/{patient_id}/activate", response_model=PatientResponse, dependencies=NO_QUERY)
+@patients.post(
+    "/{patient_id}/activate",
+    response_model=PatientResponse,
+    dependencies=NO_QUERY,
+    responses=error_responses(
+        unsafe=True,
+        not_found=True,
+        conflicts=("constraint_violation",),
+        unprocessable=("unknown_query_parameter",),
+    ),
+)
 def activate_patient(
     patient_id: RecordId, db: DbSession, clock: Clock, body: EmptyBody | None = None
 ):
