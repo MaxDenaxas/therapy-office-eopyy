@@ -21,7 +21,9 @@ export default defineConfig({
       "/api": { target: "http://127.0.0.1:8000", changeOrigin: false, ws: false },
     },
   },
-  build: { outDir: "dist", sourcemap: false },
+  // assetsInlineLimit 0: never inline assets as data: URLs; the production CSP
+  // (default-src 'self') does not allow them.
+  build: { outDir: "dist", sourcemap: false, assetsInlineLimit: 0 },
   test: {
     environment: "jsdom",
     globals: true, // lets Testing Library clean up the DOM automatically after each test
